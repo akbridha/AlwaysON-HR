@@ -21,6 +21,79 @@ def _encode_image(path: Path) -> tuple[str, str]:
     mime = "jpeg" if ext == "jpg" else ext
     return base64.b64encode(path.read_bytes()).decode(), mime
 
+def _icon_urls() -> tuple[str, ...]:
+    icons_dir = Path(__file__).parent / "src" / "assets" / "icons"
+    icon_urls = []
+    for icon_path in sorted(icons_dir.glob("*.xml")):
+        svg = icon_path.read_text(encoding="utf-8").replace("currentColor", "#00a2ff")
+        encoded_icon = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+        icon_urls.append(f"data:image/svg+xml;base64,{encoded_icon}")
+
+    # Keep the indicator functional when an image is missing from a deployment image.
+    if not icon_urls:
+        fallback_svg = (
+            '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            '<circle cx="12" cy="12" r="8" fill="none" stroke="#00a2ff" stroke-width="3"/>'
+            '</svg>'
+        )
+        encoded_icon = base64.b64encode(fallback_svg.encode("utf-8")).decode("ascii")
+        icon_urls.append(f"data:image/svg+xml;base64,{encoded_icon}")
+
+    return tuple(icon_urls)
+
+def _show_processing_indicator():
+    urls = _icon_urls()
+    # Keep the in-chat loading mark as the original blue circle; only the header
+    # indicator uses the rotating custom icon assets.
+    circle_svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        '<circle cx="12" cy="12" r="8" fill="none" stroke="#00a2ff" stroke-width="3"/>'
+        '</svg>'
+    )
+    circle_icon = base64.b64encode(circle_svg.encode("utf-8")).decode("ascii")
+    circle_url = f"data:image/svg+xml;base64,{circle_icon}"
+    # A deployment may contain fewer than five icon assets; reuse the first icon.
+    urls = tuple(urls[index % len(urls)] for index in range(5))
+    progress = st.empty()
+    progress.html(
+        f"""
+        <div class="custom-progress" role="status" aria-live="polite">
+            <img class="custom-progress__icon" src="{circle_url}" alt="" aria-hidden="true" />
+            <span>Memproses permintaan...</span>
+        </div>
+        <div class="custom-header-icon" aria-hidden="true"></div>
+        <style>
+            .custom-progress {{
+                align-items: center; background: rgba(15, 23, 42, 0.9);
+                border: 1px solid rgba(56, 189, 248, 0.6); border-radius: 999px;
+                box-shadow: 0 0 16px rgba(56, 189, 248, 0.35); color: #f0f9ff;
+                display: flex; gap: 0.65rem; margin: 0.75rem 0 1rem;
+                padding: 0.65rem 1rem;
+            }}
+            .custom-progress__icon {{
+                animation: custom-progress-pulse 1s ease-in-out infinite;
+                display: inline-flex; height: 1.35rem; width: 1.35rem;
+            }}
+            .custom-header-icon {{
+                animation: header-icon-cycle 2.5s steps(1, end) infinite;
+                background: center / contain no-repeat url('{urls[0]}');
+                height: 1.35rem; position: fixed; right: 8.5rem; top: 0.75rem;
+                width: 1.35rem; z-index: 1000001;
+            }}
+            @keyframes custom-progress-pulse {{
+                50% {{ opacity: 0.35; transform: scale(0.8) rotate(45deg); }}
+            }}
+            @keyframes header-icon-cycle {{
+                0%, 19% {{ background-image: url('{urls[0]}'); }}
+                20%, 39% {{ background-image: url('{urls[1]}'); }}
+                40%, 59% {{ background-image: url('{urls[2]}'); }}
+                60%, 79% {{ background-image: url('{urls[3]}'); }}
+                80%, 100% {{ background-image: url('{urls[4]}'); }}
+            }}
+        </style>
+        """
+    )
+    return progress
 
 def _inject_custom_theme(compact_layout: bool = False) -> None:
     bg_path = _ASSETS / "xts_bg.jpeg"
@@ -73,20 +146,12 @@ def _inject_custom_theme(compact_layout: bool = False) -> None:
         }
 
         /* ── Loading indicators ── */
-        [data-testid="stStatusWidget"], .stStatusWidget {
-            visibility: visible !important;
-            display: inline-flex !important;
-            align-items: center !important;
-            gap: 8px !important;
-            padding: 6px 14px !important;
-            background: rgba(15, 23, 42, 0.95) !important;
-            border: 2px solid #38bdf8 !important;
-            border-radius: 9999px !important;
-            box-shadow: 0 0 16px rgba(56, 189, 248, 0.65),
-                        inset 0 0 8px rgba(56, 189, 248, 0.25) !important;
-            backdrop-filter: blur(8px) !important;
-            animation: statusPulse 1.8s infinite ease-in-out !important;
-            z-index: 999999 !important;
+        /* Hide Streamlit's default top-right running indicator; the custom
+           indicator below is shown only around the active API request. */
+        [data-testid="stStatusWidget"], .stStatusWidget,
+        [data-testid="stDecoration"] {
+            display: none !important;
+            visibility: hidden !important;
         }
         @keyframes statusPulse {
             0%, 100% {
@@ -100,20 +165,6 @@ def _inject_custom_theme(compact_layout: bool = False) -> None:
                 border-color: #7dd3fc;
             }
         }
-        [data-testid="stStatusWidget"] svg, .stStatusWidget svg {
-            fill: #38bdf8 !important;
-            stroke: #38bdf8 !important;
-            filter: drop-shadow(0 0 4px rgba(56, 189, 248, 0.8)) !important;
-        }
-        [data-testid="stStatusWidget"] [data-testid="stStatusWidgetRunningIcon"],
-        [data-testid="stStatusWidget"] [data-testid="stStatusWidgetRunningManIcon"] {
-            filter: drop-shadow(0 0 8px #38bdf8) !important;
-        }
-        [data-testid="stStatusWidget"] * {
-            color: #f0f9ff !important;
-            font-weight: 600 !important;
-        }
-
         /* Top-edge animated loading bar */
         [data-testid="stHeader"]:has([data-testid="stStatusWidget"])::before {
             content: "";
@@ -303,7 +354,7 @@ def request(method: str, path: str, token: str, **kwargs):
     return response.json()
 
 
-st.set_page_config(page_title="OnCall-HR-ADMO", page_icon="⌬", layout="wide")
+st.set_page_config(page_title="akbar", page_icon="⌬", layout="wide")
 _inject_custom_theme(compact_layout=bool(st.session_state.get("chat_history")))
 
 _logo_file = _ASSETS / "text_logo2.png"
@@ -316,8 +367,8 @@ select_persona(st.session_state, persona)
 st.sidebar.caption(persona["scenario"])
 token = persona["demo_token"]
 
-st.title("꥟ OnCall-HR")
-st.caption("Asisten Kebijakan HR dan Cuti")
+st.title("꥟ AdmoTron")
+st.caption("HR-Analitic Agent & Procedural Document")
 
 chat_tab, leave_tab, monitor_tab = st.tabs(["Percakapan", "Permintaan Cuti", "Monitoring"])
 
@@ -390,11 +441,14 @@ with chat_tab:
 
             conversation_id = st.session_state.get("conversation_id")
             with st.chat_message("assistant"):
-                with st.spinner("Sedang memproses..."):
+                progress = _show_processing_indicator()
+                try:
                     payload: dict = {"message": message}
                     if conversation_id:
                         payload["conversation_id"] = conversation_id
                     result = request("POST", API_PATHS["chat"], token, json=payload)
+                finally:
+                    progress.empty()
                 if result:
                     # Simpan conversation_id untuk percakapan berikutnya
                     st.session_state["conversation_id"] = result.get("conversation_id")

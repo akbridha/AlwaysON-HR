@@ -48,5 +48,6 @@ services:
       - ./app.py:/app/app.py
       - ./ui_contract.py:/app/ui_contract.py
       - ./assets:/app/assets
+      - ./src/assets:/app/src/assets:ro
 volumes:
   postgres_data:
